@@ -8,6 +8,7 @@ export async function launch() {
   if (process.env.CHROMIUM_LIBS) env.LD_LIBRARY_PATH = [process.env.CHROMIUM_LIBS, process.env.LD_LIBRARY_PATH].filter(Boolean).join(':');
   return chromium.launch({
     env,
+    ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),
     // 画面のない環境でも 3D（WebGL）が動くように、ソフトウェア描画を使う
     args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
   });
