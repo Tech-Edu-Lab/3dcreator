@@ -12,7 +12,7 @@
       </svg>
       <div>
         <div class="brand-title">
-          <h1>サンカク３Dメーカー</h1>
+          <h1>サンカクリエイター</h1>
           <span class="brand-sub">正投影図 3Dクリエイター</span>
         </div>
         <p>第三角法でかいた図面を、立体にしてたしかめよう</p>
@@ -33,12 +33,22 @@
         <div class="setline">
           <label>用紙 <select id="setTemplate" data-setting="template" aria-label="用紙の種類"></select></label>
           <label>1マス ＝ <select id="setScale" data-setting="scaleMm" aria-label="1マスあたりの実物の大きさ"></select> mm</label>
-          <label>板の厚さ <select id="setBoard" data-setting="boardMm" aria-label="板の厚さ（mm）"></select> mm<span class="derived" data-derived="thick"></span></label>
+          <label data-only="board">板の厚さ <select id="setBoard" data-setting="boardMm" aria-label="板の厚さ（mm）"></select> mm<span class="derived" data-derived="thick"></span></label>
           <label>かくれ線 <select id="setHidden" data-setting="hiddenLines" aria-label="かくれ線のかき方">
             <option value="needed">必要なものだけ</option><option value="all">全部かく</option>
           </select></label>
-          <label class="check"><input type="checkbox" id="setCheck" data-setting="boardCheck"> 板厚チェック</label>
         </div>
+      </div>
+      <div class="make-row" role="radiogroup" aria-label="つくるもの">
+        <span class="make-label">つくるもの</span>
+        <button type="button" class="make" role="radio" data-make="board" aria-checked="true">
+          <svg viewBox="0 0 34 30" aria-hidden="true"><path d="M4 4h4v23H4zM26 4h4v23h-4zM8 23h18v4H8zM8 12h18v3H8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+          <span><b>板材の作品</b><small>たな・本立て・箱など</small></span>
+        </button>
+        <button type="button" class="make" role="radio" data-make="object" aria-checked="false">
+          <svg viewBox="0 0 34 30" aria-hidden="true"><path d="M5 9c0-3 5-5 12-5s12 2 12 5-5 5-12 5S5 12 5 9zM5 9v12c0 3 5 5 12 5s12-2 12-5V9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+          <span><b>造形物</b><small>かたまりの形・3Dプリント</small></span>
+        </button>
       </div>
       <div class="toolbar" role="toolbar" aria-label="図面をかく道具">
         <div class="seg" id="tools">
@@ -50,6 +60,23 @@
           </button>
           <button type="button" data-tool="erase" aria-pressed="false" title="線を消す">
             <svg viewBox="0 0 22 16" aria-hidden="true"><path d="M8 13 3 8l6-6 7 7-4 4zM12 13h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>消しゴム
+          </button>
+        </div>
+        <div class="seg" id="shapes" role="group" aria-label="線の形">
+          <button type="button" data-shape="straight" aria-pressed="true" title="たて・よこのまっすぐな線">
+            <svg viewBox="0 0 22 16" aria-hidden="true"><path d="M3 2v12h16" fill="none" stroke="currentColor" stroke-width="2"/></svg>たてよこ
+          </button>
+          <button type="button" data-shape="slant" aria-pressed="false" title="ななめの線（交点から交点へ）">
+            <svg viewBox="0 0 22 16" aria-hidden="true"><path d="M3 14 19 2" stroke="currentColor" stroke-width="2"/></svg>ななめ
+          </button>
+          <button type="button" data-shape="arc" aria-pressed="false" title="かどを丸くする円弧（交点から交点へ）">
+            <svg viewBox="0 0 22 16" aria-hidden="true"><path d="M4 15C4 7 9 3 19 3" fill="none" stroke="currentColor" stroke-width="2"/></svg>円弧
+          </button>
+          <button type="button" data-shape="circle" aria-pressed="false" title="円（中心からふちへ）">
+            <svg viewBox="0 0 22 16" aria-hidden="true"><circle cx="11" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="2"/></svg>円
+          </button>
+          <button type="button" data-shape="free" aria-pressed="false" title="自由な曲線（なぞった形をなめらかにします）">
+            <svg viewBox="0 0 22 16" aria-hidden="true"><path d="M2 12c4-12 7-10 9-4s5 7 9-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>曲線
           </button>
         </div>
         <div class="seg">
@@ -76,6 +103,7 @@
         <select id="sampleSelect" aria-label="見本をひらく"></select>
         <button type="button" class="btn" id="btnClear">白紙にする</button>
       </div>
+      <p class="guide" id="guide" aria-live="polite"></p>
       <div class="sheet-wrap" id="sheetWrap"><canvas id="sheet" aria-label="図面をかく方眼用紙"></canvas></div>
       <p class="hint" id="hint"></p>
     </section>
@@ -83,6 +111,7 @@
     <section class="pane" aria-labelledby="hResult">
       <div class="pane-head">
         <h2 id="hResult">立体</h2>
+        <span class="kind" id="kind" hidden></span>
         <span class="status" id="status" hidden></span>
       </div>
       <div class="stage" id="stage">
@@ -102,12 +131,28 @@
           <button type="button" data-view="side">右</button>
         </div>
         <label class="check"><input type="checkbox" id="autoRotate"> 自動で回す</label>
-        <label class="range">ばらして見る <input type="range" id="explode" min="0" max="100" value="0"></label>
+        <label class="range" data-only="board">ばらして見る <input type="range" id="explode" min="0" max="100" value="0"></label>
+      </div>
+      <div class="paint" id="paint" hidden>
+        <div class="paint-head"><h3>色をぬる</h3><p id="paintHelp">色をえらんで、立体の面をおすと、その面に色がつきます。</p></div>
+        <div class="paint-row">
+          <div class="swatches" id="swatches" role="radiogroup" aria-label="色"></div>
+          <label class="pick" title="ほかの色をつくる"><input type="color" id="paintPick" value="#7a5cff" aria-label="ほかの色をつくる"><span>ほかの色</span></label>
+        </div>
+        <div class="paint-row">
+          <button type="button" class="btn" id="paintAll">全体をこの色にする</button>
+          <button type="button" class="btn" id="paintReset">色を消す</button>
+        </div>
+      </div>
+      <div class="holes" id="holes" hidden>
+        <div class="dims-head"><h3>穴をあける板</h3><p>チェックした板に、同じ形の穴があきます。</p></div>
+        <div id="holeRows"></div>
       </div>
       <div class="dims" id="dims" hidden>
         <div class="dims-head">
           <h3>寸法（mm）</h3>
-          <p>数字を直すと、立体と部品表の大きさが変わります。<span class="dim-board">板</span> は板の厚さで、変わりません。</p>
+          <p data-only="board">数字を直すと、立体と部品表の大きさが変わります。<span class="dim-board">板</span> は板の厚さで、変わりません。</p>
+          <p data-only="object">数字を直すと、立体の大きさが変わります。</p>
         </div>
         <div class="dim-rows" id="dimRows"></div>
       </div>
@@ -130,16 +175,18 @@
     <div class="dlg-controls">
       <label class="field"><span>用紙の種類</span><select id="dlgTemplate" data-setting="template"></select></label>
       <label class="field"><span>1マスの大きさ（実物の mm）</span><select id="dlgScale" data-setting="scaleMm"></select></label>
-      <label class="field"><span>板の厚さ（mm）</span><select id="dlgBoard" data-setting="boardMm"></select></label>
-      <label class="field"><span>板の厚さを何マスでかくか</span><select id="dlgThick" data-setting="thickness"></select></label>
+      <label class="field"><span>つくるもの</span><select id="dlgMake">
+        <option value="board">板材の作品（たな・本立て・箱など）</option><option value="object">造形物（かたまりの形・3Dプリント）</option>
+      </select></label>
+      <label class="field" data-only="board"><span>板の厚さ（mm）</span><select id="dlgBoard" data-setting="boardMm"></select></label>
+      <label class="field" data-only="board"><span>板の厚さを何マスでかくか</span><select id="dlgThick" data-setting="thickness"></select></label>
       <label class="field"><span>かくれ線（破線）のかき方</span><select id="dlgHidden" data-setting="hiddenLines">
         <option value="needed">必要なものだけ（見えないつなぎ目など）</option><option value="all">全部かく（正投影図の練習）</option>
       </select></label>
-      <label class="check"><input type="checkbox" id="dlgCheck" data-setting="boardCheck"> 板厚チェックをする</label>
       <label class="field"><span>方眼の線のこさ</span><select id="dlgTone" data-setting="gridTone">
         <option value="light">うすい</option><option value="normal">ふつう</option><option value="dark">こい（白黒印刷でうすいとき）</option>
       </select></label>
-      <label class="field"><span>用紙にかいておく図面</span><select id="dlgFigure">
+      <label class="field" data-only="board"><span>用紙にかいておく図面</span><select id="dlgFigure">
         <option value="">白紙（何もかかない）</option><option value="basic">基本本棚（図面を印刷しておく）</option>
       </select></label>
       <p class="note" id="dlgSize"></p>
