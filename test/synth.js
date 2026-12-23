@@ -6,6 +6,7 @@ import { GRID_MAJOR, GRID_EDGE } from '../src/sheet/templates.js';
 import { CELL } from '../src/sheet/templates.js';
 import { solveHomography, applyH } from '../src/reader/geometry.js';
 import { SOLID, DASH } from '../src/core/model.js';
+import { flatten } from '../src/core/curves.js';
 import { rng } from './helpers.js';
 
 function hex(c) {
@@ -137,6 +138,21 @@ export function drawPencil(raster, drawing, opts = {}) {
         while (e < v.nu && v.H[e + c * v.nu] === t) e++;
         run(X(p), Y(c), X(e), Y(c), t);
         p = e;
+      }
+    }
+    // 曲線: 全体を少しずらし、ゆるくふるえさせて、つづけてかく
+    for (const e of v.curves || []) {
+      const j = () => (r() * 2 - 1) * jitter, ox = j(), oy = j(), ph = r() * 6, amp = jitter * 0.4;
+      const pts = flatten(e, 40).map(([u, q], i) => [X(u) + ox + amp * Math.sin(ph + i * 0.21), Y(q) + oy + amp * Math.cos(ph + i * 0.17)]);
+      const cyc = dash[0] + dash[1];
+      let at = 0;
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const [x1, y1] = pts[i], [x2, y2] = pts[i + 1], l = Math.hypot(x2 - x1, y2 - y1), n = Math.max(1, Math.ceil(l / 0.25));
+        for (let k = 0; k < n; k++) {
+          if (e.t === DASH && (at + (l * (k + 0.5)) / n) % cyc > dash[0]) continue;
+          stroke(x1 + ((x2 - x1) * k) / n, y1 + ((y2 - y1) * k) / n, x1 + ((x2 - x1) * (k + 1)) / n, y1 + ((y2 - y1) * (k + 1)) / n, e.t === DASH ? dashThick : thick);
+        }
+        at += l;
       }
     }
   }

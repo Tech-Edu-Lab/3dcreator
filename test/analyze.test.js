@@ -279,7 +279,7 @@ test('見本: 正しい図面は立体になり、直すところのある図面
   const count = (m) => (m.supplement ? Object.values(m.supplement).reduce((n, a) => n + a.length, 0) : 0);
   for (const t of TEMPLATES)
     for (const hiddenLines of ['needed', 'all']) {
-      const res = Object.fromEntries(SAMPLES.map((s) => [s.id, analyze(s.make(t.sizes, { hiddenLines }), { thickness: 1, hiddenLines })]));
+      const res = Object.fromEntries(SAMPLES.filter((s) => !s.object && s.id !== 'round-shelf').map((s) => [s.id, analyze(s.make(t.sizes, { hiddenLines }), { thickness: 1, hiddenLines })]));
       const got = Object.fromEntries(Object.entries(res).map(([id, r]) => [id, r.ok ? 'ok' : codes(r).join()]));
       const hidden = hiddenLines === 'all' ? 'NO_MATCH,NO_MATCH' : 'HIDDEN_JOINT';
       assert.deepEqual(got, { shelf: 'ok', basic: 'ok', hidden, nothick: 'NOT_BOARD_THICK', noseam: 'NOT_BOARD_JOINED' }, `${t.name} ${hiddenLines}`);
