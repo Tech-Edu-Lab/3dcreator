@@ -8,11 +8,13 @@ import { build } from 'esbuild';
 import fs from 'node:fs';
 
 // アプリの名前と、サブタイトル。画面の見出し（名前・サブタイトル・ひとこと）は src/app.html に書いている。
-const NAME = 'サンカク３Dメーカー', SUBTITLE = '正投影図 3Dクリエイター';
+const NAME = 'サンカクリエイター', SUBTITLE = '正投影図 3Dクリエイター';
 const TITLE = `${NAME}｜${SUBTITLE}`; // ブラウザのタブに出る題
 const result = await build({
   entryPoints: ['src/main.js'],
   bundle: true,
+  loader: { '.wasm': 'binary' }, // 立体の足し算・引き算の部品（manifold-3d）も、1ファイルにうめこむ
+  external: ['node:module'],
   format: 'iife',
   minify: true,
   write: false,
@@ -50,6 +52,7 @@ ${js}
 </html>
 `;
 const fragment = `<title>${NAME}</title>
+<meta name="claude:search" content="第三角法の正投影図（正面図・平面図・右側面図）を方眼にかくか、用紙の写真を読みこむと、回せる3Dモデルになる中学校技術科向けアプリ。板材の作品（たな・本立て）と造形物をえらべ、円弧・円・ななめ・自由曲線に対応。造形物は面ごとに色をぬれ、STL・GLBで保存できる。">
 <style>
 ${css}
 </style>

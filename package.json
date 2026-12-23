@@ -7,12 +7,13 @@
   "scripts": {
     "build": "node build.mjs",
     "test": "node --test \"test/*.test.js\"",
-    "e2e": "node build.mjs && node test/e2e.mjs",
+    "e2e": "node build.mjs && node test/e2e.mjs && node test/e2e-curves.mjs",
     "serve": "node tools/serve.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
     "playwright": "^1.64.0",
-    "three": "^0.186.1"
+    "three": "^0.186.1",
+    "manifold-3d": "^4.0.0"
   }
 }
