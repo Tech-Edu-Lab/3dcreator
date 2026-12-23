@@ -3,6 +3,7 @@
 
 import { NONE, SOLID, DASH } from '../core/model.js';
 import { cloneDrawing } from '../core/drawing.js';
+import { flatten, distToPath, smoothStroke, splineThrough, curveEnds, trimCorner } from '../core/curves.js';
 import { CELL } from '../sheet/templates.js';
 
 const INK = '#1c2530';
@@ -22,7 +23,9 @@ export class SheetEditor {
     this.ctx = canvas.getContext('2d');
     this.onChange = opts.onChange || (() => {});
     this.onState = opts.onState || (() => {});
+    this.onNotice = opts.onNotice || (() => {}); // 使う人へのひとこと
     this.tool = 'solid';
+    this.shape = 'straight'; // 線の形: straight / slant / arc / circle / free
     this.zoom = 1;
     this.tpl = null;
     this.drawing = null;
@@ -38,6 +41,7 @@ export class SheetEditor {
     this.undoStack = [];
     this.redoStack = [];
     this.drag = null;
+    this.anchor = null; // えらんだ始点 { start, end, path, points }。次におした点とのあいだに線をひく
     this.hover = null;
     this.scale = 1;
 
@@ -45,13 +49,14 @@ export class SheetEditor {
     canvas.addEventListener('pointermove', (e) => this.move(e));
     canvas.addEventListener('pointerup', (e) => this.up(e));
     canvas.addEventListener('pointercancel', () => { this.drag = null; this.render(); });
-    canvas.addEventListener('pointerleave', () => { if (!this.drag) { this.hover = null; this.render(); } });
+    canvas.addEventListener('pointerleave', () => { if (!this.drag) { this.hover = null; if (this.anchor) this.anchor.end = this.anchor.start; this.render(); } });
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => this.resize()).observe(wrap);
   }
 
   // ---- 外から使うもの ----
 
   setTemplate(tpl) {
+    this.anchor = null;
     this.tpl = tpl;
     this.resize();
   }
@@ -59,6 +64,7 @@ export class SheetEditor {
   /** 図面を入れかえる（元に戻す用に、前の状態をおぼえる） */
   setDrawing(drawing, { remember = true } = {}) {
     if (remember && this.drawing) this.pushUndo();
+    this.anchor = null;
     this.drawing = drawing;
     this.render();
     this.onState();
@@ -66,7 +72,28 @@ export class SheetEditor {
 
   getDrawing() { return this.drawing; }
 
-  setTool(tool) { this.tool = tool; this.canvas.style.cursor = tool === 'pan' ? 'grab' : 'crosshair'; this.onState(); }
+  setTool(tool) { this.tool = tool; this.cancel(); this.canvas.style.cursor = tool === 'pan' ? 'grab' : 'crosshair'; this.onState(); }
+
+  setShape(shape) { this.shape = shape; this.cancel(); if (this.tool === 'erase' || this.tool === 'pan') this.tool = 'solid'; this.canvas.style.cursor = 'crosshair'; this.onState(); }
+
+  /** えらんだ点を取り消す。取り消すものがあったら true */
+  cancel() {
+    const had = !!(this.anchor || (this.drag && this.drag.start));
+    this.anchor = null;
+    if (this.drag && this.drag.start) this.drag = null;
+    if (had) { this.render(); this.onState(); }
+    return had;
+  }
+
+  /** 曲線の道具: ここまでの点で、曲線をしあげる */
+  finish() {
+    const a = this.anchor;
+    if (!a || this.shape !== 'free') return false;
+    this.anchor = null;
+    if (a.points.length > 1) this.commit({ start: a.start, end: a.points[a.points.length - 1], moved: true, points: a.points });
+    this.render(); this.onState();
+    return true;
+  }
 
   setZoom(z) {
     this.zoom = Math.max(1, Math.min(3, z));
@@ -118,8 +145,8 @@ export class SheetEditor {
     this.onState();
   }
 
-  undo() { if (!this.undoStack.length) return; this.redoStack.push(this.snapshot()); this.restore(this.undoStack.pop()); }
-  redo() { if (!this.redoStack.length) return; this.undoStack.push(this.snapshot()); this.restore(this.redoStack.pop()); }
+  undo() { if (this.cancel()) return; if (!this.undoStack.length) return; this.redoStack.push(this.snapshot()); this.restore(this.undoStack.pop()); }
+  redo() { if (this.cancel()) return; if (!this.redoStack.length) return; this.undoStack.push(this.snapshot()); this.restore(this.redoStack.pop()); }
 
   // ---- 大きさ ----
 
@@ -177,8 +204,24 @@ export class SheetEditor {
     if (!p) return;
     e.preventDefault();
     this.canvas.setPointerCapture(e.pointerId);
-    this.drag = { start: p, end: p, moved: false };
+    const at = [e.clientX, e.clientY];
+    if (this.anchor && this.anchor.start.name === p.name) {
+      // 2つめの点
+      this.drag = { start: this.anchor.start, end: this.endFor(this.anchor.start, ...this.toMm(e)), moved: true, second: true, points: this.anchor.points, press: p, at, path: [[this.anchor.start.u, this.anchor.start.v]] };
+    } else {
+      // 別の図をおしたときは、そこを始点にする
+      this.anchor = null;
+      this.drag = { start: p, end: p, moved: false, press: p, at, path: [[p.fu, p.fv]] };
+    }
     this.render();
+  }
+
+  /** 始点 s と同じわくの中での、いまの位置。たてよこの線と消しゴムは、水平か垂直にそろえる */
+  endFor(s, x, y) {
+    const b = this.tpl.boxes[s.name];
+    const u = Math.max(0, Math.min(b.cols, Math.round((x - b.x) / CELL))), v = Math.max(0, Math.min(b.rows, Math.round((b.y + b.h - y) / CELL)));
+    if (this.tool !== 'erase' && this.shape !== 'straight') return { name: s.name, u, v };
+    return Math.abs(u - s.u) >= Math.abs(v - s.v) ? { name: s.name, u, v: s.v } : { name: s.name, u: s.u, v };
   }
 
   move(e) {
@@ -189,13 +232,22 @@ export class SheetEditor {
     }
     const [x, y] = this.toMm(e);
     const p = this.pick(x, y);
-    if (!this.drag) { this.hover = p; this.render(); return; }
-    const s = this.drag.start, b = this.tpl.boxes[s.name];
-    // 始点と同じわくの中で、水平か垂直にそろえる
-    const u = Math.max(0, Math.min(b.cols, Math.round((x - b.x) / CELL))), v = Math.max(0, Math.min(b.rows, Math.round((b.y + b.h - y) / CELL)));
-    const end = Math.abs(u - s.u) >= Math.abs(v - s.v) ? { name: s.name, u, v: s.v } : { name: s.name, u: s.u, v };
-    if (end.u !== s.u || end.v !== s.v) this.drag.moved = true;
-    this.drag.end = end;
+    if (!this.drag) {
+      this.hover = p;
+      // 始点をえらんだあとは、おしていなくても、できる線を見せる
+      if (this.anchor) this.anchor.end = p && p.name === this.anchor.start.name ? this.endFor(this.anchor.start, x, y) : this.anchor.start;
+      this.render();
+      return;
+    }
+    const d = this.drag, s = d.start, b = this.tpl.boxes[s.name];
+    // クリックのときの、わずかな手ぶれは動きとみなさない
+    if (!d.live && Math.hypot(e.clientX - d.at[0], e.clientY - d.at[1]) < 5) return;
+    d.live = true;
+    const fu = Math.max(0, Math.min(b.cols, (x - b.x) / CELL)), fv = Math.max(0, Math.min(b.rows, (b.y + b.h - y) / CELL));
+    const last = d.path[d.path.length - 1];
+    if (Math.hypot(fu - last[0], fv - last[1]) > 0.12) d.path.push([fu, fv]);
+    d.end = this.endFor(s, x, y);
+    if (d.end.u !== s.u || d.end.v !== s.v) d.moved = true;
     this.render();
   }
 
@@ -203,39 +255,176 @@ export class SheetEditor {
     const d = this.drag;
     this.drag = null;
     if (!d || d.pan) return;
+    this.hover = this.pick(...this.toMm(e));
+    const same = d.end.u === d.start.u && d.end.v === d.start.v;
+    if (this.tool === 'erase') this.commit(d);
+    else if (d.second && this.shape === 'free') {
+      // 曲線: 点をつぎつぎに足す。最後の点をもう1度おすと、しあがる
+      const pts = d.points, l = pts[pts.length - 1], q = d.end;
+      if (q.u === l.u && q.v === l.v) { this.finish(); return; }
+      pts.push(q);
+      if (same && pts.length > 3) this.finish(); // はじめの点にもどったら、閉じた線
+      else this.onState();
+    } else if (d.second) {
+      // 同じ点をもう1度おしたら、取り消し
+      if (same) this.anchor = null;
+      else if (this.shape === 'arc' && (d.end.u === d.start.u || d.end.v === d.start.v)) this.onNotice('円弧の終わりは、始点からななめの位置にある交点をえらんでください。');
+      else { this.anchor = null; this.commit(d); }
+      this.onState();
+    } else if (d.moved) this.commit(d); // おしたまま動かしてもかける
+    else if (!this.touchCurve(d.press)) {
+      this.anchor = { start: d.start, end: d.start, path: [[d.start.u, d.start.v]], points: [d.start] };
+      this.onState();
+    }
+    this.render();
+  }
+
+  /** 円弧の道具で円弧をおしたら、ふくらむ向きを変える。線の種類がちがう曲線をおしたら、種類を変える（両はしの近くは、始点とみなす） */
+  touchCurve(p) {
+    const kind = { slant: 'line', arc: 'arc', circle: 'circle', free: 'free' }[this.shape], i = kind ? this.pickCurve(p) : -1;
+    if (i < 0) return false;
+    const e = this.drawing[p.name].curves[i], type = this.tool === 'dash' ? DASH : SOLID;
+    if (e.k !== kind || curveEnds(e).some(([u, v]) => Math.hypot(u - p.fu, v - p.fv) < 0.6)) return false;
+    if (e.t === type && e.k !== 'arc') return false;
+    const before = this.snapshot();
+    if (e.t !== type) e.t = type; else e.c = e.c ? 0 : 1;
+    this.changed(before);
+    return true;
+  }
+
+  /** 穴をどの板にあけるか（curves.js の h）を決める */
+  setHoleBoards(name, list, h) {
+    const before = this.snapshot();
+    for (const i of list) if (this.drawing[name].curves[i]) this.drawing[name].curves[i].h = h;
+    this.changed(before);
+    this.render();
+  }
+
+  /** 曲線を図の上で光らせる。f: { view, list: 番号のリスト } または null */
+  setCurveFocus(f) { this.curveFocus = f; this.render(); }
+
+  /** 図面が変わったあとの始末 */
+  changed(before) {
+    this.undoStack.push(before);
+    if (this.undoStack.length > 100) this.undoStack.shift();
+    this.redoStack.length = 0;
+    this.uncertain = null;
+    this.onChange({});
+    this.onState();
+  }
+
+  /** 線をひく・消す。d: { start, end, moved, path, points } */
+  commit(d) {
     const type = this.tool === 'solid' ? SOLID : this.tool === 'dash' ? DASH : NONE;
     const view = this.drawing[d.start.name];
-    const before = cloneDrawing(this.drawing);
+    const before = this.snapshot();
     let changed = false;
     const set = (kind, a, b, t) => {
       const i = kind === 'V' ? a + b * (view.nu + 1) : a + b * view.nu;
       if (view[kind][i] !== t) { view[kind][i] = t; changed = true; }
     };
-    if (d.moved) {
-      const { u: u1, v: v1 } = d.start, { u: u2, v: v2 } = d.end;
-      if (v1 === v2) for (let p = Math.min(u1, u2); p < Math.max(u1, u2); p++) set('H', p, v1, type);
-      else for (let q = Math.min(v1, v2); q < Math.max(v1, v2); q++) set('V', u1, q, type);
-    } else {
-      // その場でおした: いちばん近い線分1つ。同じ種類の線なら消す。
-      const seg = this.nearestSegment(d.start);
-      if (seg) {
-        const i = seg.kind === 'V' ? seg.a + seg.b * (view.nu + 1) : seg.a + seg.b * view.nu;
-        set(seg.kind, seg.a, seg.b, view[seg.kind][i] === type ? NONE : type);
+    const { u: u1, v: v1 } = d.start, { u: u2, v: v2 } = d.end;
+    const curve = this.tool !== 'erase' && this.shape !== 'straight' ? this.curveFrom(d, type) : null;
+    if (curve) {
+      const old = view.curves.length;
+      if (trimCorner(view, curve)) this.onNotice(view.curves.length < old ? '前にかいたかどの線と入れかえました。もどすときは「元に戻す」をおしてください。' : 'かどの2本の線を、新しい線に置きかえました。もどすときは「元に戻す」をおしてください。');
+      view.curves.push(curve);
+      changed = true;
+    } else if (d.moved) {
+      if (this.tool !== 'erase' && (this.shape === 'circle' || this.shape === 'arc')) return;
+      if (this.tool === 'erase') {
+        // 消しゴムでなぞった所の曲線も消す
+        const keep = view.curves.filter((e) => { const p = flatten(e); return !d.path.some(([u, v]) => distToPath(p, u, v) < 0.3); });
+        if (keep.length !== view.curves.length) { view.curves = keep; changed = true; }
       }
+      if (v1 === v2) for (let p = Math.min(u1, u2); p < Math.max(u1, u2); p++) set('H', p, v1, type);
+      else if (u1 === u2) for (let q = Math.min(v1, v2); q < Math.max(v1, v2); q++) set('V', u1, q, type);
+    } else if (this.tool === 'erase') {
+      // その場でおした: 曲線は1本、直線は、ほかの線とまじわる所までをまとめて消す
+      const hit = this.eraseTarget(d.press);
+      if (hit && hit.curve >= 0) { view.curves.splice(hit.curve, 1); changed = true; } else if (hit) for (const [k, a, b] of hit.segs) set(k, a, b, NONE);
     }
-    if (changed) {
-      this.undoStack.push({ drawing: before, tpl: this.tpl, photo: this.photo, uncertain: this.uncertain });
-      if (this.undoStack.length > 100) this.undoStack.shift();
-      this.redoStack.length = 0;
-      this.uncertain = null;
-      this.onChange({});
-      this.onState();
-    }
-    this.hover = this.pick(...this.toMm(e));
-    this.render();
+    if (changed) this.changed(before);
   }
 
-  nearestSegment(p) {
+  /** 消しゴムでおすと消える線。{ curve: 番号 } か { segs: [[kind, a, b], ...] }、なければ null */
+  eraseTarget(p) {
+    const i = this.pickCurve(p);
+    if (i >= 0) return { curve: i };
+    const view = this.drawing[p.name], seg = this.nearestSegment(p, true);
+    if (!seg) return null;
+    const get = (k, a, b) => (k === 'V' ? (a < 0 || a > view.nu || b < 0 || b >= view.nv ? 0 : view.V[a + b * (view.nu + 1)]) : a < 0 || a >= view.nu || b < 0 || b > view.nv ? 0 : view.H[a + b * view.nu]);
+    const { kind } = seg, line = kind === 'V' ? seg.a : seg.b, at = kind === 'V' ? seg.b : seg.a, t = get(kind, seg.a, seg.b);
+    const on = (n) => (kind === 'V' ? get('V', line, n) : get('H', n, line)) === t;
+    const ends = view.curves.flatMap(curveEnds);
+    // 交点 n に、ほかの線がきているか
+    const cross = (n) => (kind === 'V' ? get('H', line - 1, n) || get('H', line, n) : get('V', n, line - 1) || get('V', n, line))
+      || ends.some(([u, v]) => Math.hypot(u - (kind === 'V' ? line : n), v - (kind === 'V' ? n : line)) < 0.05);
+    let lo = at, hi = at;
+    while (!cross(lo) && on(lo - 1)) lo--;
+    while (!cross(hi + 1) && on(hi + 1)) hi++;
+    const segs = [];
+    for (let n = lo; n <= hi; n++) segs.push(kind === 'V' ? ['V', line, n] : ['H', n, line]);
+    return { curve: -1, segs };
+  }
+
+  /** いちばん近い曲線の番号（近くになければ -1） */
+  pickCurve(p) {
+    const list = this.drawing[p.name].curves;
+    let best = -1, bd = 0.42;
+    list.forEach((e, i) => { const d = distToPath(flatten(e), p.fu, p.fv); if (d < bd) { bd = d; best = i; } });
+    if (best < 0) return -1;
+    const seg = this.nearestSegment(p), v = this.drawing[p.name];
+    if (seg && seg.d < bd - 0.05 && v[seg.kind][seg.kind === 'V' ? seg.a + seg.b * (v.nu + 1) : seg.a + seg.b * v.nu]) return -1;
+    return best;
+  }
+
+  /** 2つの点（や、なぞったようす）から、ななめ線・円弧・円・曲線をつくる */
+  curveFrom(d, t) {
+    const { u: u1, v: v1 } = d.start, { u: u2, v: v2 } = d.end;
+    const du = u2 - u1, dv = v2 - v1, b = this.tpl.boxes[d.start.name];
+    if (this.shape === 'circle') {
+      const r = Math.min(Math.max(Math.abs(du), Math.abs(dv)), u1, v1, b.cols - u1, b.rows - v1);
+      return r > 0 ? { k: 'circle', u: u1, v: v1, r, t } : null;
+    }
+    if (this.shape === 'free' && d.points) {
+      const l = d.points[d.points.length - 1], pts = d.points.map((p) => [p.u, p.v]);
+      if (d.end.u !== l.u || d.end.v !== l.v) pts.push([u2, v2]);
+      if (pts.length > 2) return splineThrough(pts, t);
+      return pts.length === 2 && pts[0][0] !== pts[1][0] && pts[0][1] !== pts[1][1] ? { k: 'line', u1: pts[0][0], v1: pts[0][1], u2: pts[1][0], v2: pts[1][1], t } : null;
+    }
+    if (this.shape === 'free') {
+      const first = d.path[0], last = d.path[d.path.length - 1];
+      let far = 0;
+      for (const p of d.path) far = Math.max(far, Math.hypot(p[0] - first[0], p[1] - first[1]));
+      const closed = far > 2 && Math.hypot(first[0] - last[0], first[1] - last[1]) < 0.8;
+      return smoothStroke(d.path, t, { closed });
+    }
+    if (!du || !dv) return null; // たて・よこの線になる
+    if (this.shape === 'slant') return { k: 'line', u1, v1, u2, v2, t };
+    // 円弧: 手の動きがどちらへふくらんだかで、向きを決める
+    let side = 0;
+    for (const [u, v] of d.path || []) side += du * (v - v1) - dv * (u - u1);
+    const c = !d.path || Math.abs(side) / d.path.length < 0.15 * Math.hypot(du, dv) ? this.outerSide(d) : side * (dv > 0 ? 1 : -1) * (du > 0 ? 1 : -1) > 0 ? 1 : 0;
+    return { k: 'arc', u1, v1, u2, v2, c, t };
+  }
+
+  /** まっすぐなぞったときの円弧の向き: かどの2本の線がかいてあるほう */
+  outerSide(d) {
+    const v = this.drawing[d.start.name], { u: u1, v: v1 } = d.start, { u: u2, v: v2 } = d.end;
+    const has = (ku, kv) => {
+      let n = 0;
+      for (const [u, w] of [[u1, v1], [u2, v2]]) {
+        if (u === ku) for (let q = Math.min(w, kv); q < Math.max(w, kv); q++) n += v.V[u + q * (v.nu + 1)] ? 1 : 0;
+        else for (let p = Math.min(u, ku); p < Math.max(u, ku); p++) n += v.H[p + w * v.nu] ? 1 : 0;
+      }
+      return n;
+    };
+    return has(u1, v2) >= has(u2, v1) ? 1 : 0;
+  }
+
+  /** いちばん近い線分。drawn なら、かいてある線の中から */
+  nearestSegment(p, drawn = false) {
     const b = this.tpl.boxes[p.name];
     const iu = Math.max(0, Math.min(b.cols - 1, Math.floor(p.fu))), iv = Math.max(0, Math.min(b.rows - 1, Math.floor(p.fv)));
     const du = p.fu - iu, dv = p.fv - iv;
@@ -246,7 +435,9 @@ export class SheetEditor {
       { kind: 'V', a: iu + 1, b: iv, d: 1 - du },
     ];
     c.sort((m, n) => m.d - n.d);
-    return c[0].d <= 0.45 ? c[0] : null;
+    const v = this.drawing[p.name];
+    const hit = drawn ? c.find((m) => v[m.kind][m.kind === 'V' ? m.a + m.b * (v.nu + 1) : m.a + m.b * v.nu]) : c[0];
+    return hit && hit.d <= 0.45 ? hit : null;
   }
 
   // ---- 表示 ----
@@ -317,6 +508,7 @@ export class SheetEditor {
       ctx.lineWidth = Math.max(1.8, 7 * px);
       ctx.beginPath();
       for (const [kind, a, c] of segs) {
+        if (kind === 'C') { const e = this.drawing[name].curves[a]; if (e) this.pathOf(b, flatten(e)); continue; }
         const x = b.x + a * CELL, y = b.y + b.h - c * CELL;
         ctx.moveTo(x, y);
         if (kind === 'V') ctx.lineTo(x, y - CELL); else ctx.lineTo(x + CELL, y);
@@ -327,10 +519,20 @@ export class SheetEditor {
     if (this.uncertain) for (const name of ['front', 'top', 'side']) if (this.uncertain[name] && this.uncertain[name].length) halo(name, this.uncertain[name], AMBER, 0.45);
     this.issues.forEach((issue, n) => {
       const strong = this.focus < 0 || this.focus === n;
-      for (const m of issue.marks || []) if (m.segs && m.segs.length) halo(m.view, m.segs, RED, strong ? 0.5 : 0.15);
+      for (const m of issue.marks || []) {
+        if (m.segs && m.segs.length) halo(m.view, m.segs, issue.level === 'warn' ? AMBER : RED, strong ? 0.5 : 0.15);
+        if (m.dots && m.dots.length) {
+          const b = tpl.boxes[m.view], r = Math.max(0.55, 2.2 * px);
+          ctx.fillStyle = issue.level === 'warn' ? AMBER : RED; ctx.globalAlpha = strong ? 0.5 : 0.15;
+          ctx.beginPath();
+          for (const [u, v] of m.dots) { const x = b.x + u * CELL, y = b.y + b.h - v * CELL; ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2); }
+          ctx.fill(); ctx.globalAlpha = 1;
+        }
+      }
     });
 
     if (this.dim && this.dimFocus) this.drawDimFocus();
+    if (this.curveFocus) halo(this.curveFocus.view, this.curveFocus.list.map((i) => ['C', i, 0]), OVER, 0.35);
 
     // 破線をまとめてひく（おぎなった線・考えられる線）
     const dashed = (name, segs, color, width) => {
@@ -396,30 +598,42 @@ export class SheetEditor {
       }
     });
 
+    // 消しゴム: おすと消える線を、赤でしめす
+    if (this.tool === 'erase' && this.hover && !this.drag) {
+      const hit = this.eraseTarget(this.hover);
+      if (hit) halo(this.hover.name, hit.curve >= 0 ? [['C', hit.curve, 0]] : hit.segs, RED, 0.4);
+    }
+
     // かいているとちゅうの線
-    if (this.drag && this.drag.start && this.tool !== 'pan') {
-      const b = tpl.boxes[this.drag.start.name];
-      const s = this.drag.start, e = this.drag.end;
+    const live = this.drag && this.drag.start ? this.drag : this.anchor;
+    const dot = (name, p, size, ring) => {
+      const b = tpl.boxes[name];
       ctx.beginPath();
-      ctx.moveTo(b.x + s.u * CELL, b.y + b.h - s.v * CELL);
-      ctx.lineTo(b.x + e.u * CELL, b.y + b.h - e.v * CELL);
+      ctx.arc(b.x + p.u * CELL, b.y + b.h - p.v * CELL, Math.max(size * 0.26, size * px), 0, Math.PI * 2);
+      const color = this.tool === 'erase' ? RED : OVER;
+      if (ring) { ctx.strokeStyle = color; ctx.lineWidth = Math.max(0.4, 2 * px); ctx.stroke(); } else { ctx.fillStyle = color; ctx.globalAlpha = 0.85; ctx.fill(); ctx.globalAlpha = 1; }
+    };
+    if (live && this.tool !== 'pan') {
+      const b = tpl.boxes[live.start.name], s = live.start, e = live.end;
+      const moved = e.u !== s.u || e.v !== s.v || (live.points && live.points.length > 1);
+      ctx.beginPath();
+      const curve = this.tool !== 'erase' && this.shape !== 'straight' && moved ? this.curveFrom(live, 1) : null;
+      if (curve) this.pathOf(b, flatten(curve));
+      else if (this.tool === 'erase' || ['straight', 'slant', 'free'].includes(this.shape)) { ctx.moveTo(b.x + s.u * CELL, b.y + b.h - s.v * CELL); ctx.lineTo(b.x + e.u * CELL, b.y + b.h - e.v * CELL); }
       if (this.tool === 'erase') { ctx.strokeStyle = RED; ctx.globalAlpha = 0.45; ctx.lineWidth = Math.max(1.6, 6 * px); ctx.setLineDash([]); }
       else { ctx.strokeStyle = OVER; ctx.globalAlpha = 0.9; ctx.lineWidth = Math.max(0.8, 2.5 * px); ctx.setLineDash(this.tool === 'dash' ? [2.4, 1.4] : []); }
       ctx.lineCap = 'butt';
       ctx.stroke();
       ctx.setLineDash([]); ctx.globalAlpha = 1;
+      // えらんだ点（始点は、二重丸で目立たせる）
+      if (this.tool !== 'erase') { dot(s.name, s, 4); dot(s.name, s, 8, true); for (const p of (live.points || []).slice(1)) dot(s.name, p, 4); }
     }
-    const mark = this.drag && this.drag.start ? this.drag.end : this.hover;
-    if (mark && this.tool !== 'pan') {
-      const b = tpl.boxes[mark.name];
-      ctx.beginPath();
-      ctx.arc(b.x + mark.u * CELL, b.y + b.h - mark.v * CELL, Math.max(0.9, 3.5 * px), 0, Math.PI * 2);
-      ctx.fillStyle = this.tool === 'erase' ? RED : OVER;
-      ctx.globalAlpha = 0.85;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    }
+    const mark = live ? live.end : this.hover;
+    if (mark && this.tool !== 'pan') dot(mark.name, mark, 3.5);
   }
+
+  /** 点のならびを、いまの線（path）に加える */
+  pathOf(b, pts) { pts.forEach(([u, v], i) => { const x = b.x + u * CELL, y = b.y + b.h - v * CELL; if (i) this.ctx.lineTo(x, y); else this.ctx.moveTo(x, y); }); }
 
   /** 寸法らんでえらんだ区間を、その長さが見える2つの図の上に帯でしめす */
   drawDimFocus() {
@@ -559,12 +773,15 @@ export class SheetEditor {
     ctx.setLineDash([]);
     ctx.beginPath();
     for (const [x1, y1, x2, y2] of runs[SOLID]) { ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); }
+    ctx.lineJoin = 'round';
+    for (const e of view.curves) if (e.t === SOLID) this.pathOf(b, flatten(e));
     ctx.stroke();
     ctx.lineCap = 'butt';
     ctx.lineWidth = Math.max(0.5, 1.6 * px);
     ctx.setLineDash([2.4, 1.4]);
     ctx.beginPath();
     for (const [x1, y1, x2, y2] of runs[DASH]) { ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); }
+    for (const e of view.curves) if (e.t === DASH) this.pathOf(b, flatten(e));
     ctx.stroke();
     ctx.setLineDash([]);
   }
