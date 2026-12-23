@@ -3,6 +3,7 @@
 // あわせて、図のかき方（位置がそろっているか、線がとぎれていないか）を点検する。
 
 import { makeProblem, VIEW_NAMES, SOLID } from './model.js';
+import { curveBox, curveEnds, distToPath, flatten, moveCurve } from './curves.js';
 
 /** 図の中で線がかかれている範囲 */
 export function bounds(view) {
@@ -22,6 +23,13 @@ export function bounds(view) {
         if (p < u0) u0 = p; if (p + 1 > u1) u1 = p + 1;
         if (c < v0) v0 = c; if (c > v1) v1 = c;
       }
+  for (const e of view.curves || []) {
+    // 曲線のはしは、いちばん近いマスに合わせる
+    const b = curveBox(e);
+    count++;
+    u0 = Math.min(u0, Math.round(b.u0)); u1 = Math.max(u1, Math.round(b.u1));
+    v0 = Math.min(v0, Math.round(b.v0)); v1 = Math.max(v1, Math.round(b.v1));
+  }
   return count ? { u0, u1, v0, v1, count } : null;
 }
 
@@ -44,8 +52,23 @@ function degree(view, u, v, solidOnly) {
  */
 export function danglingNodes(view, solidOnly = false) {
   const out = [];
+  const curves = view.curves || [];
+  const paths = curves.map((e) => flatten(e));
+  const touch = (u, v, but) => paths.some((p, i) => i !== but && distToPath(p, u, v) < 0.2);
   for (let v = 0; v <= view.nv; v++)
-    for (let u = 0; u <= view.nu; u++) if (degree(view, u, v, solidOnly) === 1) out.push([u, v]);
+    for (let u = 0; u <= view.nu; u++) if (degree(view, u, v, solidOnly) === 1 && !touch(u, v, -1)) out.push([u, v]);
+  // 曲線のはしが、ほかの線にとどいているか
+  curves.forEach((e, i) => {
+    if (solidOnly && e.t !== SOLID) return;
+    for (const [u, v] of curveEnds(e)) {
+      if (touch(u, v, i)) continue;
+      const iu = Math.floor(u + 1e-6), iv = Math.floor(v + 1e-6), fu = Math.abs(u - Math.round(u)) < 1e-6, fv = Math.abs(v - Math.round(v)) < 1e-6;
+      const on = (fu && fv && degree(view, Math.round(u), Math.round(v), false) > 0)
+        || (fu && iv >= 0 && iv < view.nv && view.V[Math.round(u) + iv * (view.nu + 1)])
+        || (fv && iu >= 0 && iu < view.nu && view.H[iu + Math.round(v) * view.nu]);
+      if (!on) out.push([u, v]);
+    }
+  });
   return out;
 }
 
@@ -79,6 +102,7 @@ export function clusters(view) {
     g.v0 = Math.min(g.v0, va); g.v1 = Math.max(g.v1, vb);
   }
   let list = [...groups.values()];
+  for (const e of view.curves || []) list.push({ segs: [['C', view.curves.indexOf(e), 0]], ...curveBox(e) });
   // かこむ四角が重なる（ふれる）ものをまとめる
   for (let merged = true; merged; ) {
     merged = false;
@@ -151,6 +175,7 @@ export function extractViews(drawing, opts = {}) {
   crop(drawing.front, unit.front, f.u0, f.v0);
   crop(drawing.top, unit.top, t.u0, t.v0);
   crop(drawing.side, unit.side, s.u0, s.v0);
+  for (const [n, b] of [['front', f], ['top', t], ['side', s]]) unit[n].curves = (drawing[n].curves || []).map((e) => moveCurve(e, -b.u0, -b.v0));
   return {
     issues,
     unit,

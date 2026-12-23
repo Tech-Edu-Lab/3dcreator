@@ -1,6 +1,7 @@
 // 用紙の上の図面（3つのわく）をあつかう道具
 
 import { makeView, cloneView, VIEW_NAMES } from './model.js';
+import { moveCurve, cleanCurve } from './curves.js';
 
 /** わくの大きさ sizes = { front:{cols,rows}, top:{cols,rows}, side:{cols,rows} } の白紙 */
 export function emptyDrawing(sizes) {
@@ -28,6 +29,7 @@ export function pasteView(dst, src, u0, v0) {
       const t = src.H[p + c * src.nu];
       if (t) dst.H[u0 + p + (v0 + c) * dst.nu] = t;
     }
+  for (const e of src.curves || []) dst.curves.push(moveCurve(e, u0, v0));
   return true;
 }
 
@@ -44,13 +46,13 @@ export function drawingFromProblem(P, sizes, margin = { u: 2, v: 2 }) {
 }
 
 export function drawingIsEmpty(d) {
-  return VIEW_NAMES.every((n) => d[n].V.every((x) => !x) && d[n].H.every((x) => !x));
+  return VIEW_NAMES.every((n) => d[n].V.every((x) => !x) && d[n].H.every((x) => !x) && !(d[n].curves && d[n].curves.length));
 }
 
 /** 保存用の文字列にする／もどす */
 export function serializeDrawing(d) {
   const enc = (a) => Array.from(a).join('');
-  return JSON.stringify(Object.fromEntries(VIEW_NAMES.map((n) => [n, { nu: d[n].nu, nv: d[n].nv, V: enc(d[n].V), H: enc(d[n].H) }])));
+  return JSON.stringify(Object.fromEntries(VIEW_NAMES.map((n) => [n, { nu: d[n].nu, nv: d[n].nv, V: enc(d[n].V), H: enc(d[n].H), C: d[n].curves || [] }])));
 }
 
 export function deserializeDrawing(text) {
@@ -62,6 +64,7 @@ export function deserializeDrawing(text) {
     if (s.V.length !== v.V.length || s.H.length !== v.H.length) throw new Error('bad drawing');
     for (let i = 0; i < v.V.length; i++) v.V[i] = +s.V[i] || 0;
     for (let i = 0; i < v.H.length; i++) v.H[i] = +s.H[i] || 0;
+    if (Array.isArray(s.C)) v.curves = s.C.map(cleanCurve).filter(Boolean);
     out[n] = v;
   }
   return out;

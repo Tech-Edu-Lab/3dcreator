@@ -1,9 +1,10 @@
-// 見本の図面
+// 見本の図面（object: true は造形物の見本）
 //
 // 正しい図面は、板のならべ方（立体）から図をつくるので、かならず3つの図がそろう。
 // 「直すところのある図面」は、生徒がよくかく形をまねたもの。
 
-import { labelsFromBoards, drawLine, drawRect, DASH } from './model.js';
+import { labelsFromBoards, drawLine, drawRect, SOLID, DASH } from './model.js';
+import { trimCorner } from './curves.js';
 import { renderViews } from './render.js';
 import { drawingFromProblem, emptyDrawing } from './drawing.js';
 
@@ -138,6 +139,71 @@ export const SAMPLES = [
     },
   },
 ];
+
+// ---- 造形物の見本 ----
+const curve = {
+  arc: (u1, v1, u2, v2, c, t = SOLID) => ({ k: 'arc', u1, v1, u2, v2, c, t }),
+  circle: (u, v, r, t = SOLID) => ({ k: 'circle', u, v, r, t }),
+  line: (u1, v1, u2, v2, t = SOLID) => ({ k: 'line', u1, v1, u2, v2, t }),
+};
+function objectSample(w, d, h, draw) {
+  return (sizes) => {
+    if (w + 2 * M > sizes.front.cols || h + M > sizes.front.rows || d + M > sizes.top.rows || d + M > sizes.side.cols) return null;
+    const dr = emptyDrawing(sizes);
+    draw(dr, M);
+    return dr;
+  };
+}
+
+SAMPLES.splice(2, 0, {
+  id: 'round-shelf',
+  name: '側板を丸くした本立て',
+  note: '側板の前の上のかどを、円弧で丸くした本立て。',
+  make(sizes, settings = {}) {
+    const { drawing, d, h } = shelfDrawing(sizes);
+    if (settings.hiddenLines !== 'all') { strip(drawing); drawLine(drawing.side, M, M + 1, M + d, M + 1, DASH); }
+    const r = Math.min(8, d - 3, h - 3), e = curve.arc(M, M + h - r, M + r, M + h, 1);
+    trimCorner(drawing.side, e);
+    drawing.side.curves.push(e);
+    return drawing;
+  },
+});
+SAMPLES.push(
+  {
+    id: 'cup', object: true, name: 'ペン立て（円の形）', note: '丸い筒。中の穴は、かくれ線でかく。',
+    make: objectSample(10, 10, 12, (d, m) => {
+      for (const n of ['front', 'side']) {
+        drawRect(d[n], m, m, m + 10, m + 12);
+        drawLine(d[n], m + 1, m + 1, m + 1, m + 12, DASH); drawLine(d[n], m + 9, m + 1, m + 9, m + 12, DASH); drawLine(d[n], m + 1, m + 1, m + 9, m + 1, DASH);
+      }
+      d.top.curves.push(curve.circle(m + 5, m + 5, 5), curve.circle(m + 5, m + 5, 4));
+    }),
+  },
+  {
+    id: 'stand', object: true, name: 'スマホ立て（曲線とななめ）', note: '右側面図の形を、そのまま左右にのばした形。',
+    make: objectSample(14, 11, 11, (d, m) => {
+      const s = d.side;
+      // 前の受け → 背もたれ（ななめ）→ 丸い背中
+      drawLine(s, m, m, m + 11, m); drawLine(s, m, m, m, m + 3); drawLine(s, m, m + 3, m + 1, m + 3); drawLine(s, m + 1, m + 2, m + 1, m + 3); drawLine(s, m + 1, m + 2, m + 4, m + 2);
+      s.curves.push(curve.line(m + 4, m + 2, m + 7, m + 11), curve.arc(m + 8, m + 11, m + 11, m, 0));
+      drawLine(s, m + 7, m + 11, m + 8, m + 11);
+      drawRect(d.front, m, m, m + 14, m + 11); drawLine(d.front, m, m + 3, m + 14, m + 3);
+      drawRect(d.top, m, m, m + 14, m + 11);
+      for (const v of [1, 4, 7]) drawLine(d.top, m, m + v, m + 14, m + v);
+    }),
+  },
+  {
+    id: 'cone', object: true, name: '円すいをのせた台', note: '回転させた形（円すい）と、四角い台。',
+    make: objectSample(12, 12, 11, (d, m) => {
+      for (const n of ['front', 'side']) {
+        drawRect(d[n], m, m, m + 12, m + 3);
+        d[n].curves.push(curve.line(m + 2, m + 3, m + 6, m + 11), curve.line(m + 10, m + 3, m + 6, m + 11));
+      }
+      drawRect(d.top, m, m, m + 12, m + 12);
+      d.top.curves.push(curve.circle(m + 6, m + 6, 4));
+    }),
+  },
+);
 
 export function makeSample(id, sizes, settings = {}) {
   const s = SAMPLES.find((x) => x.id === id) || SAMPLES[0];

@@ -11,6 +11,7 @@
 //   V[c + q*(nu+1)] : u = c の縦線のうち v が q〜q+1 の1マス分
 //   H[p + c*nu]     : v = c の横線のうち u が p〜p+1 の1マス分
 // 値は NONE / SOLID / DASH。
+//   curves          : 方眼に乗らない線（ななめ線・円弧・円・曲線）のリスト。形は curves.js の先頭を参照。
 
 export const NONE = 0;
 export const SOLID = 1; // 外形線（見える線・実線）
@@ -19,11 +20,11 @@ export const DASH = 2; // かくれ線（見えない線・破線）
 export const VIEW_NAMES = ['front', 'top', 'side'];
 
 export function makeView(nu, nv) {
-  return { nu, nv, V: new Uint8Array((nu + 1) * nv), H: new Uint8Array(nu * (nv + 1)) };
+  return { nu, nv, V: new Uint8Array((nu + 1) * nv), H: new Uint8Array(nu * (nv + 1)), curves: [] };
 }
 
 export function cloneView(v) {
-  return { nu: v.nu, nv: v.nv, V: v.V.slice(), H: v.H.slice() };
+  return { nu: v.nu, nv: v.nv, V: v.V.slice(), H: v.H.slice(), curves: (v.curves || []).map((e) => (e.k === 'free' ? { ...e, p: e.p.map((q) => q.slice()) } : { ...e })) };
 }
 
 /** 3つの図を立体の座標にそろえたもの（「問題」） */
