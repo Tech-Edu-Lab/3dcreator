@@ -2,6 +2,7 @@
 // このリストから SVG（印刷・PDF・画像用）をつくる。テストでは同じリストから擬似的な写真をつくる。
 
 import { CELL, MARKER, MARGIN, GRID_MINOR, GRID_MAJOR, GRID_EDGE } from './templates.js';
+import { flatten } from '../core/curves.js';
 import { encodeCode, CODE_S0, CODE_DS, CODE_HEIGHT } from './code.js';
 
 export const GRID_TONES = {
@@ -93,7 +94,7 @@ export function sheetPrimitives(tpl, settings, figure = null) {
   const fx = markers[3][0] + MARKER / 2 + 4;
   text(fx, fy, 3.4, '年　　組　　番　名前');
   line(fx + 37, fy + 1, fx + 37 + (tpl.landscape ? 70 : 52), fy + 1, 0.25, SUB);
-  text(markers[2][0] - MARKER / 2 - 4, fy, 2.5, `${tpl.name}／1マス=${settings.scaleMm}mm／板の厚さ${settings.boardMm}mm（${settings.thickness}マス）`, { anchor: 'end', fill: SUB });
+  text(markers[2][0] - MARKER / 2 - 4, fy, 2.5, `${tpl.name}／1マス=${settings.scaleMm}mm${settings.boardCheck === false ? '／造形物' : `／板の厚さ${settings.boardMm}mm（${settings.thickness}マス）`}`, { anchor: 'end', fill: SUB });
 
   return { pageW, pageH, items, font: FONT };
 }
@@ -134,6 +135,7 @@ export function figureItems(tpl, figure) {
         put(X(p), Y(c), X(e), Y(c), type);
         p = e - 1;
       }
+    for (const e of v.curves || []) items.push({ t: 'path', pts: flatten(e).map(([u, w]) => [X(u), Y(w)]), sw: e.t === 1 ? SOLID_W : DASH_W, stroke: BLACK, dash: e.t === 1 ? undefined : [2.6, 1.3] });
   }
   return items;
 }
@@ -156,7 +158,17 @@ export function infoItems(tpl, settings) {
   const hidden = settings.hiddenLines === 'all'
     ? [['見える線は実線、見えない線は破線']]
     : [['見える線は実線でかく'], ['見えないつなぎ目や、かくれた板は', '破線（かくれ線）でかく']];
-  const rules = [
+  // 造形物（板厚チェックなし）の用紙には、板のきまりのかわりに、面のさかいと曲線のきまりをのせる
+  const object = settings.boardCheck === false;
+  const curveRule = ['円弧・ななめ線は、交点から交点へ', 'コンパスや定規でかく'];
+  const rules = object ? [
+    ['まっすぐな線は方眼の線の上に、こくかく'],
+    settings.hiddenLines === 'all' ? ['見える線は実線、見えない線は破線'] : ['見える線は実線、見えない穴や', 'へこみは破線（かくれ線）でかく'],
+    curveRule,
+    [`1マスは${settings.scaleMm}mm`],
+    ['平面図は正面図の真上、右側面図は', '真横に、位置をそろえてかく'],
+    ['四すみの■は、よごさない・折らない'],
+  ] : [
     ['線は方眼の線の上に、定規でこくかく'],
     ...hidden,
     exact
@@ -214,6 +226,7 @@ export function sheetSvg(tpl, settings, figure = null) {
     if (it.t === 'rect') out.push(`<rect x="${n2(it.x)}" y="${n2(it.y)}" width="${n2(it.w)}" height="${n2(it.h)}" fill="${it.fill}"/>`);
     else if (it.t === 'frame') out.push(`<rect x="${n2(it.x)}" y="${n2(it.y)}" width="${n2(it.w)}" height="${n2(it.h)}" fill="none" stroke="${it.stroke}" stroke-width="${it.sw}"/>`);
     else if (it.t === 'line') out.push(`<line x1="${n2(it.x1)}" y1="${n2(it.y1)}" x2="${n2(it.x2)}" y2="${n2(it.y2)}" stroke="${it.stroke}" stroke-width="${it.sw}"${it.dash ? ` stroke-dasharray="${it.dash.join(' ')}"` : ''}/>`);
+    else if (it.t === 'path') out.push(`<polyline points="${it.pts.map((p) => p.map(n2).join(',')).join(' ')}" fill="none" stroke="${it.stroke}" stroke-width="${it.sw}" stroke-linejoin="round" stroke-linecap="${it.dash ? 'butt' : 'round'}"${it.dash ? ` stroke-dasharray="${it.dash.join(' ')}"` : ''}/>`);
     else if (it.t === 'text') out.push(`<text x="${n2(it.x)}" y="${n2(it.y)}" font-size="${it.size}" fill="${it.fill}" text-anchor="${it.anchor}"${it.weight !== 400 ? ` font-weight="${it.weight}"` : ''}>${esc(it.text)}</text>`);
   }
   out.push('</svg>');
