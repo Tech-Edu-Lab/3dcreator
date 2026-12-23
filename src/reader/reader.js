@@ -12,6 +12,7 @@ import { getTemplate, mmToUnit, CELL, TEMPLATES, DEFAULT_SETTINGS, GRID_MAJOR, G
 import { decodeCode, CODE_CELLS, CODE_S0, CODE_DS } from '../sheet/code.js';
 import { toGray, estimateBackground, binarize, components, percentile } from './image.js';
 import { solveHomography, applyH, quadArea } from './geometry.js';
+import { readCurves } from './curves.js';
 
 // 補正画像の細かさ (画素/mm)。大きい紙（A3）は、画素数がふえすぎないように少し粗くする。
 export function readRes(tpl) {
@@ -130,7 +131,8 @@ export function readSheet(img, opts = {}) {
   const { ink, red } = inkMap(rect, rw, rh, R);
   const shift = gridShift(red, rw, rh, tpl, ox, oy, R);
   const { drawing, uncertain, total, stats } = readLines(ink, rw, rh, tpl, ox, oy, R, shift);
-  if (!total) warnings.push('NO_LINES');
+  const curveCount = readCurves({ ink, rw, rh, R, ox, oy, shift, thr: stats.thr[0] }, tpl, drawing, uncertain);
+  if (!total && !curveCount) warnings.push('NO_LINES');
   // 開発用: 読み取りのとちゅうの値（tools/readphoto.mjs などで使う）
   const debug = opts.debug ? { ink, red, rw, rh, R, ox, oy, shift, ...stats } : undefined;
 
@@ -140,6 +142,7 @@ export function readSheet(img, opts = {}) {
     settings,
     drawing,
     uncertain,
+    curveCount,
     warnings,
     pxPerMm,
     rectified: { data: toRGBA(rect, rw, rh), width: rw, height: rh, res: R, originMm: [ox, oy] },
